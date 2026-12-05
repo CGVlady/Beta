@@ -1,0 +1,236 @@
+<!doctype html><html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><title>VLADYONE МОКРЫЙ ПОЛ — ОСНОВНАЯ</title></head><body>
+<meta name="claude:viewport-fit-sides" content="cover">
+<style>
+:root { --bg: #07080c; --fg: #e9e7ef; --mute: #9a98a8; --line: rgba(233,231,239,.16); --chip: rgba(10,11,16,.62); color-scheme: dark }
+html, body { background: var(--bg); color: var(--fg); height: 100%; overflow: hidden; margin: 0 }
+body { font: 13px/1.35 "Inter", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; -webkit-font-smoothing: antialiased; touch-action: none }
+#c { position: fixed; inset: 0; width: 100%; height: 100%; display: block }
+.ui { position: fixed; left: 0; right: 0; top: 0; display: flex; justify-content: space-between; align-items: flex-start; gap: 12px;
+  padding-top: calc(14px + env(safe-area-inset-top, 0px)); padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px)); pointer-events: none }
+.brand { letter-spacing: .32em; font-weight: 600; font-size: 12px; opacity: .9 }
+.tag { display: inline-block; margin-left: 10px; padding: 3px 8px; border: 1px solid var(--line); border-radius: 999px; letter-spacing: .14em; font-size: 10px; color: var(--mute); vertical-align: 1px }
+.ctl { display: flex; gap: 8px; pointer-events: auto }
+button { font: inherit; font-size: 11px; letter-spacing: .08em; color: var(--fg); background: var(--chip); border: 1px solid var(--line); border-radius: 999px; padding: 7px 12px; cursor: pointer; backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px) }
+button[aria-pressed="false"] { color: var(--mute) }
+#load { position: fixed; inset: 0; display: grid; place-items: center; background: var(--bg); transition: opacity .6s ease; z-index: 5 }
+#load .bar { width: min(240px, 60vw); height: 1px; background: var(--line); position: relative; overflow: hidden }
+#load .bar i { position: absolute; left: 0; top: 0; bottom: 0; width: 0; background: var(--fg); transition: width .25s ease }
+#load p { margin: 14px 0 0; text-align: center; color: var(--mute); letter-spacing: .2em; font-size: 10px }
+#err { position: fixed; left: 16px; right: 16px; bottom: calc(16px + env(safe-area-inset-bottom, 0px)); color: #ffb4b4; font-size: 12px }
+</style>
+<canvas id="c"></canvas>
+<div class="ui">
+  <div class="brand">VLADYONE<span class="tag">ОСНОВНАЯ</span></div>
+  <div class="ctl"><button id="live" aria-pressed="true" title="Живой свет или ровно как в кадре Blender">ЖИВОЙ СВЕТ</button></div>
+</div>
+<div id="load"><div><div class="bar"><i id="lb"></i></div><p id="lt">ЗАГРУЗКА</p></div></div>
+<div id="err" hidden></div>
+<script>
+"use strict";
+(() => {
+const Q = new URLSearchParams(location.search), QA = Q.has('qa');
+const cv = document.getElementById('c'), err = (m) => { const e = document.getElementById('err'); e.hidden = false; e.textContent = m; };
+const gl = cv.getContext('webgl2', { antialias: false, alpha: false, premultipliedAlpha: false, preserveDrawingBuffer: QA, powerPreference: 'high-performance' });
+if (!gl) { err('Этот браузер не поддерживает WebGL2.'); return; }
+// tier: the frame's source width; phones and small screens take the 1920 set, large retina screens the 3840 set
+const touch = matchMedia('(pointer: coarse)').matches, dpr = Math.min(window.devicePixelRatio || 1, 2);
+const need = Math.min(innerWidth, innerHeight * 1.12 * 16 / 9) * dpr;   // the frame's width on screen, device px
+const TIER = Q.get('tier') || ((!touch && need > 2100) ? 'd' : 'm');
+const BASE = 'a/' + TIER + '/';
+const lb = document.getElementById('lb');
+let loaded = 0, total = 1; const tick = () => { loaded++; lb.style.width = (100 * loaded / total) + '%'; };
+
+async function bitmap(name) {
+  const r = await fetch(BASE + name); if (!r.ok) throw new Error(name + ' ' + r.status);
+  const b = await r.blob(); const bm = await createImageBitmap(b, { colorSpaceConversion: 'none', premultiplyAlpha: 'none' }); tick(); return bm;
+}
+function tex(bm, lin = true) {
+  const t = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, t);
+  gl.pixelStorei(gl.UNPACK_COLORSPACE_CONVERSION_WEBGL, gl.NONE); gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false); gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
+  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE, bm);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, lin ? gl.LINEAR : gl.NEAREST); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, lin ? gl.LINEAR : gl.NEAREST);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+  if (bm.close) bm.close(); return t;
+}
+function half(f) {  // float32 -> float16 bits
+  const b = new DataView(new ArrayBuffer(4)); b.setFloat32(0, f); const x = b.getUint32(0);
+  const s = (x >>> 16) & 0x8000, e = ((x >>> 23) & 0xff) - 112, m = x & 0x7fffff;
+  if (e <= 0) return s; if (e >= 31) return s | 0x7c00; return s | (e << 10) | (m >>> 13);
+}
+
+const VS = `#version 300 es
+in vec2 p; void main(){ gl_Position = vec4(p, 0., 1.); }`;
+const FS = `#version 300 es
+precision highp float; precision highp sampler3D;
+out vec4 o;
+uniform vec2 uRes; uniform vec4 uFrame;            // frame rect in canvas px (x, y from bottom, w, h)
+uniform vec2 uSrc;                                  // source frame size (px)
+uniform float uT, uLive, uSc, uF, uCh, uZf;        // time, live on, source / 1920, focal px (source), camera height over floor, floor z
+uniform mat3 uR; uniform vec3 uC;                   // camera rotation (world <- camera) and position
+uniform vec4 uJy; uniform vec4 uFy;                 // jacket rows: y0, y1 (source px); floor rows: y0, y1
+uniform float uK[6]; uniform float uA[6];           // jacket layers: decode K, live weight
+uniform float uKr[6];                               // reflection layers: decode K
+uniform vec4 uKf;                                   // base K, wall-mirror K, sheen K, hc K
+uniform vec4 uG;                                    // s_his, T, g_max, ripple amplitude (in s_his)
+uniform vec4 uSat;                                  // satin chroma k, lightness kc, grain, wall ripple share
+uniform float uBeam;                                // living beams amount
+uniform sampler2D tJ0, tJ1, tJ2, tJ3, tJ4, tJ5, tJx, tBase, tHc, tFa, tFp;   // 12 units with the table (phones give 16)
+uniform vec3 uFa;                                    // floor atlas: tile rows, padding, atlas height
+vec3 fa(float i, vec2 f){ float y = clamp(f.y, 0., 1.) * (uFa.x - 1.) + .5; return texture(tFa, vec2(f.x, (i * (uFa.x + uFa.y) + y) / uFa.z)).rgb; }
+uniform sampler3D tLut;
+vec3 dec(vec3 v, float k){ return k * v * v * v; }
+vec3 srgb(vec3 x){ x = clamp(x, 0., 1.); return mix(12.92 * x, 1.055 * pow(x, vec3(1. / 2.4)) - .055, step(.0031308, x)); }
+vec3 lin(vec3 x){ return mix(x / 12.92, pow((x + .055) / 1.055, vec3(2.4)), step(.04045, x)); }
+vec3 agx(vec3 c){ vec3 u = (log2(max(c, vec3(exp2(-12.)))) + 12.) / 24.; u = clamp(u, 0., 1.) * (32. / 33.) + .5 / 33.; return texture(tLut, u).rgb; }
+vec3 toLab(vec3 s){ vec3 l = lin(s); vec3 X = mat3(.4124564, .2126729, .0193339, .3575761, .7151522, .1191920, .1804375, .0721750, .9503041) * l;
+  X /= vec3(.950456, 1., 1.088754); vec3 f = mix(7.787 * X + 16. / 116., pow(X, vec3(1. / 3.)), step(.008856, X));
+  return vec3(116. * f.y - 16., 500. * (f.x - f.y), 200. * (f.y - f.z)); }
+vec3 fromLab(vec3 L){ float fy = (L.x + 16.) / 116.; vec3 f = vec3(fy + L.y / 500., fy, fy - L.z / 200.);
+  vec3 X = mix((f - 16. / 116.) / 7.787, f * f * f, step(.206893, f)) * vec3(.950456, 1., 1.088754);
+  vec3 l = mat3(3.2404542, -.9692660, .0556434, -1.5371385, 1.8760108, -.2040259, -.4985314, .0415560, 1.0572252) * X; return srgb(l); }
+float hash(vec2 p){ return fract(sin(dot(p, vec2(12.9898, 78.233))) * 43758.5453); }
+// the water's slow motion: a few plane waves on the floor (metres), filtered by the pixel's footprint like the render's relief
+float ripple(vec2 P, float fx, float fy, float t){
+  float s = 0.;
+  const int N = 7;
+  vec3 W[N] = vec3[N](vec3(.11, .55, .9), vec3(-.07, .38, -.7), vec3(.16, .9, .5), vec3(-.21, .7, -.4), vec3(.05, .27, .8), vec3(-.13, 1.2, .35), vec3(.09, .45, -.6));
+  for (int i = 0; i < N; i++) { vec2 k = 6.2831853 / W[i].xy * vec2(1., 1.); float att = exp(-.5 * ((k.x * fx) * (k.x * fx) + (k.y * fy) * (k.y * fy)));
+    s += att * cos(dot(k, P) + W[i].z * t * 1.3 + float(i) * 1.7) * (k.y / length(k)); }
+  return s / sqrt(float(N) * .5);
+}
+void main(){
+  vec2 q = (gl_FragCoord.xy - uFrame.xy) / uFrame.zw;     // 0..1, y up
+  vec2 uv = vec2(q.x, 1. - q.y);                           // image coords, y down
+  float outside = max(max(-uv.y, uv.y - 1.), 0.);          // letterbox: continue the frame, fading into the room's dark
+  float below = max(uv.y - 1., 0.);                         // under the frame (portrait): the jackets' reflections end quickly, nothing hangs down
+  uv.y = clamp(uv.y, 0., 1.);
+  vec2 px = uv * uSrc;                                      // source px
+  float t = uT;
+  // ---- the room and the floor
+  vec3 base = dec(texture(tBase, uv).rgb, uKf.x);
+  vec3 B = base;
+  float beams = 0.;
+  if (uBeam > 0.) {                                         // his lamps' beams breathe slowly along their direction
+    vec2 d = normalize(vec2(.82, .57)); float a = dot(uv * vec2(1.78, 1.), d), b = dot(uv * vec2(1.78, 1.), vec2(-d.y, d.x));
+    beams = uBeam * (.55 * sin(b * 9. - t * .21 + 1.3 * sin(a * 2. + t * .07)) + .45 * sin(b * 4.1 + t * .13 + 2.)) * uLive;
+  }
+  if (px.y < uFy.x) B *= 1. + beams;
+  if (px.y >= uFy.x) {
+    vec2 fuv = vec2(uv.x, (px.y - uFy.x) / (uFy.y - uFy.x));
+    vec4 fp = texture(tFp, fuv);                            // s0 / s_his (0..1 -> -6..6), lobe / s_his (log), contact share q
+    float s0 = fp.r * 12. - 6., xn = exp2(fp.g * 8. - 4.), qc = fp.b;
+    vec3 d = uR * vec3((px.x - uSrc.x * .5) / uF, -(px.y - uSrc.y * .5) / uF, -1.); d = normalize(d);
+    float DP = uCh / max(-d.z, 1e-5); vec2 P = uC.xy + DP * d.xy;
+    float fx = 1.5 * DP / uF, fy = 1.5 * DP * DP / (uCh * uF);
+    float ds = uLive * uG.w * ripple(P, fx, fy, t);          // slope change (in s_his)
+    float dy = 2. * ds * uG.x * uF * qc;                      // the reflections move along the view (source px)
+    float wall = uSat.w;
+    vec2 ruv = vec2(fuv.x, fuv.y + dy / (uFy.y - uFy.x)), wuv = vec2(fuv.x, fuv.y + wall * dy / (uFy.y - uFy.x));
+    vec3 M = dec(fa(0., wuv), uKf.y);
+    vec3 RJ = vec3(0.); for (int i = 0; i < 6; i++) if (uA[i] > 0.) RJ += uA[i] * dec(fa(float(i + 2), ruv), uKr[i]);
+    M += RJ * (1. - min(below * 14., 1.));
+    float T = uG.y, s = s0 + ds; float G = xn * xn * pow((1. + T * T) / (xn * xn + (T - s) * (T - s)), 2.); G = min(G, uG.z);
+    vec3 Lo = dec(fa(1., fuv), uKf.z) * (1. + .8 * beams);
+    B += M + Lo * G;
+  }
+  // ---- the jackets
+  vec3 J = vec3(0.); float A = 0., m = 0.;
+  if (px.y >= uJy.x && px.y < uJy.y) {
+    vec2 juv = vec2(uv.x, (px.y - uJy.x) / (uJy.y - uJy.x));
+    vec4 x = texture(tJx, juv); A = x.r; m = x.g; float hz = x.b * .5;
+    J = uA[0] * dec(texture(tJ0, juv).rgb, uK[0]) + uA[1] * dec(texture(tJ1, juv).rgb, uK[1]) + uA[2] * dec(texture(tJ2, juv).rgb, uK[2])
+      + uA[3] * dec(texture(tJ3, juv).rgb, uK[3]) + uA[4] * dec(texture(tJ4, juv).rgb, uK[4]) + uA[5] * dec(texture(tJ5, juv).rgb, uK[5]);
+    J += hz * A * dec(texture(tHc, uv).rgb, uKf.w);
+  }
+  vec3 c = J + (1. - A) * B;
+  vec3 s = srgb(agx(c));
+  if (m > .002) { vec3 L = toLab(s); float g = 1. + (uSat.x - 1.) * m; L.x += (L.x - 35.) * (uSat.y - 1.) * m; L.yz *= g; s = fromLab(L); }
+  s *= 1. - min(outside * 3.5, 1.);
+  s += (hash(gl_FragCoord.xy) + hash(gl_FragCoord.yx + 7.1) - 1.) * uSat.z * 2.45 / 255.;
+  o = vec4(clamp(s, 0., 1.), 1.);
+}`;
+function prog() {
+  const sh = (t, s) => { const x = gl.createShader(t); gl.shaderSource(x, s); gl.compileShader(x); if (!gl.getShaderParameter(x, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(x)); return x; };
+  const p = gl.createProgram(); gl.attachShader(p, sh(gl.VERTEX_SHADER, VS)); gl.attachShader(p, sh(gl.FRAGMENT_SHADER, FS)); gl.linkProgram(p);
+  if (!gl.getProgramParameter(p, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(p)); return p;
+}
+
+let live = !Q.has('still'); const lbtn = document.getElementById('live');
+const setLive = (v) => { live = v; lbtn.setAttribute('aria-pressed', String(v)); lbtn.textContent = v ? 'ЖИВОЙ СВЕТ' : 'КАК В КАДРЕ'; };
+setLive(live); lbtn.addEventListener('click', () => setLive(!live));
+// pointer / tilt: where the travelling highlight stands (0..1 across); idle -> it walks on its own
+let ptr = null, ptrT = -1e9;
+addEventListener('pointermove', (e) => { ptr = e.clientX / innerWidth; ptrT = performance.now(); }, { passive: true });
+addEventListener('pointerdown', (e) => { ptr = e.clientX / innerWidth; ptrT = performance.now(); }, { passive: true });
+addEventListener('deviceorientation', (e) => { if (e.gamma == null) return; ptr = Math.min(1, Math.max(0, .5 + e.gamma / 50)); ptrT = performance.now(); }, { passive: true });
+
+(async () => {
+  try {
+    const meta = await (await fetch(BASE + 'meta.json')).json();
+    const names = ['j0', 'j1', 'j2', 'j3', 'j4', 'j5', 'jx', 'base', 'hc', 'fa', 'fp'];
+    total = names.length + 1;
+    const lutTxt = await (await fetch('a/lut.txt')).text(); const lutBin = atob(lutTxt.trim()); const lutBuf = new ArrayBuffer(lutBin.length);   // the view LUT, uint16 little-endian, as base64 text (artifacts serve no binary files)
+    { const u8 = new Uint8Array(lutBuf); for (let i = 0; i < lutBin.length; i++) u8[i] = lutBin.charCodeAt(i); } tick();
+    const bms = await Promise.all(names.map((n) => bitmap(meta.files[n])));
+    const P = prog(); gl.useProgram(P);
+    const T = {}; names.forEach((n, i) => { T[n] = tex(bms[i]); });
+    // the view transform (Blender AgX) as a 3D table, half floats (filterable everywhere WebGL2 runs)
+    const n = meta.lut.n, src = new Uint16Array(lutBuf), hb = new Uint16Array(n * n * n * 4);
+    for (let i = 0; i < n * n * n; i++) { for (let c = 0; c < 3; c++) hb[i * 4 + c] = half(src[i * 3 + c] / 65535); hb[i * 4 + 3] = 0x3c00; }
+    const tl = gl.createTexture(); gl.bindTexture(gl.TEXTURE_3D, tl);
+    gl.texImage3D(gl.TEXTURE_3D, 0, gl.RGBA16F, n, n, n, 0, gl.RGBA, gl.HALF_FLOAT, hb);
+    for (const k of [gl.TEXTURE_MIN_FILTER, gl.TEXTURE_MAG_FILTER]) gl.texParameteri(gl.TEXTURE_3D, k, gl.LINEAR);
+    for (const k of [gl.TEXTURE_WRAP_S, gl.TEXTURE_WRAP_T, gl.TEXTURE_WRAP_R]) gl.texParameteri(gl.TEXTURE_3D, k, gl.CLAMP_TO_EDGE);
+    const U = (k) => gl.getUniformLocation(P, k);
+    const map = { tJ0: 'j0', tJ1: 'j1', tJ2: 'j2', tJ3: 'j3', tJ4: 'j4', tJ5: 'j5', tJx: 'jx', tBase: 'base', tHc: 'hc', tFa: 'fa', tFp: 'fp' };
+    let unit = 0; for (const [u, n_] of Object.entries(map)) { gl.activeTexture(gl.TEXTURE0 + unit); gl.bindTexture(gl.TEXTURE_2D, T[n_]); gl.uniform1i(U(u), unit); unit++; }
+    gl.activeTexture(gl.TEXTURE0 + unit); gl.bindTexture(gl.TEXTURE_3D, tl); gl.uniform1i(U('tLut'), unit);
+    const M = meta;
+    gl.uniform2f(U('uSrc'), M.W, M.H); gl.uniform1f(U('uSc'), M.W / 1920); gl.uniform1f(U('uF'), M.f); gl.uniform1f(U('uCh'), M.ch); gl.uniform1f(U('uZf'), M.zf);
+    gl.uniformMatrix3fv(U('uR'), false, new Float32Array(M.R_colmajor)); gl.uniform3f(U('uC'), M.C[0], M.C[1], M.C[2]);
+    gl.uniform4f(U('uJy'), M.jy[0], M.jy[1], 0, 0); gl.uniform4f(U('uFy'), M.fy[0], M.fy[1], 0, 0);
+    gl.uniform1fv(U('uK'), new Float32Array(M.K.j)); gl.uniform1fv(U('uKr'), new Float32Array(M.K.r));
+    gl.uniform4f(U('uKf'), M.K.base, M.K.mw, M.K.lo, M.K.hc);
+    gl.uniform4f(U('uG'), M.s_his, M.T, M.g_max, M.live.ripple);
+    gl.uniform4f(U('uSat'), M.sat.k, M.sat.kc, M.grain, M.wall_rip);
+    gl.uniform1f(U('uBeam'), M.live.beams); gl.uniform3f(U('uFa'), M.fa[0], M.fa[1], M.fa[2]);
+    const buf = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, buf); gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 3, -1, -1, 3]), gl.STATIC_DRAW);
+    const loc = gl.getAttribLocation(P, 'p'); gl.enableVertexAttribArray(loc); gl.vertexAttribPointer(loc, 2, gl.FLOAT, false, 0, 0);
+    const uT = U('uT'), uLive = U('uLive'), uA = U('uA'), uRes = U('uRes'), uFrame = U('uFrame');
+    // size: the canvas at the device's pixels (capped by the source), the frame contained (portrait) or covering a little (wide)
+    let W = 0, H = 0, fr = [0, 0, 1, 1];
+    function resize() {
+      const d = Math.min(window.devicePixelRatio || 1, TIER === 'd' ? 2 : 3);
+      let w = Math.round(innerWidth * d), h = Math.round(innerHeight * d); const cap = M.W / Math.min(w, h * 1.12 * 16 / 9); if (cap < 1) { w = Math.round(w * cap); h = Math.round(h * cap); }
+      if (w !== W || h !== H) { W = cv.width = w; H = cv.height = h; }
+      const ar = W / H, fa = 16 / 9; let fw, fh;
+      if (ar >= fa) { fw = W; fh = W / fa; if (fh > H * 1.12) { fh = H * 1.12; fw = fh * fa; } } else { fw = W; fh = W / fa; }
+      fr = [(W - fw) / 2, (H - fh) / 2, fw, fh]; gl.viewport(0, 0, W, H);
+    }
+    addEventListener('resize', resize); resize();
+    // the live light: base steady; the left and right lamps breathe against each other; three narrow strips pass a highlight
+    // over the leather (cursor / tilt leads it, idle -> it walks by itself); everything returns to the Blender frame with «КАК В КАДРЕ»
+    const L = M.live; let lv = live ? 1 : 0, last = performance.now(), hx = .5, t0 = performance.now();
+    window.__qa = { t: null, state: () => ({ tier: TIER, W, H, frame: fr, live, lv }) };
+    function frame(now) {
+      const dt = Math.min((now - last) / 1000, .1); last = now;
+      lv += ((live ? 1 : 0) - lv) * Math.min(1, dt * 2.2);
+      const t = window.__qa.t != null ? window.__qa.t : (now - t0) / 1000;
+      const idle = now - ptrT > 2500 || ptr == null;
+      const auto = .5 + .5 * Math.sin(t * 2 * Math.PI / L.sweep_s - Math.PI / 2);
+      const target = idle ? auto : ptr; hx += (target - hx) * Math.min(1, dt * (idle ? 1.2 : 3));
+      const br = Math.sin(t * 2 * Math.PI / L.breathe_s);
+      const a = [1, 1 + lv * L.lr * br, 1 - lv * L.lr * br, 0, 0, 0];
+      for (let i = 0; i < 3; i++) { const c = i / 2, dd = (hx - c) / .42; a[3 + i] = lv * L.sw * Math.exp(-dd * dd); }
+      gl.uniform1fv(uA, new Float32Array(a)); gl.uniform1f(uT, t); gl.uniform1f(uLive, lv);
+      gl.uniform2f(uRes, W, H); gl.uniform4f(uFrame, fr[0], fr[1], fr[2], fr[3]);
+      gl.drawArrays(gl.TRIANGLES, 0, 3);
+      requestAnimationFrame(frame);
+    }
+    requestAnimationFrame(frame);
+    const ld = document.getElementById('load'); ld.style.opacity = '0'; setTimeout(() => ld.remove(), 700);
+  } catch (e) { err('Не удалось загрузить сцену: ' + (e && e.message || e)); console.error(e); }
+})();
+})();
+</script>
+</body></html>
