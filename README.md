@@ -16,3 +16,7 @@
 Мокрый пол (сцена 1, три куртки, кадр Blender 4K с живым светом и водой) — бета (5 дек.): https://cgvlady.github.io/Beta/wet-floor/
 
 Мокрый пол — основная (5 дек.): https://cgvlady.github.io/Beta/wet-floor-main/
+
+Мокрый пол 3D (сцена 1 на движке «Луга»: живые куртки, физика, коллекции, страницы товара, тема; студия, мокрый пол и отражения как в кадре Blender) — бета (5 дек.): https://cgvlady.github.io/Beta/wet-floor-3d/
+
+Мокрый пол 3D — основная (5 дек.): https://cgvlady.github.io/Beta/wet-floor-3d-main/
